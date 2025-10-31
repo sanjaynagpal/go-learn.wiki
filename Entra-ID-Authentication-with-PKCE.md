@@ -244,6 +244,59 @@ Device Code | ✅ Secure, no redirect needed | Headless/limited input
 </body>
 </html>
 
+```text
+Call to limits API with the authentication token that can be checked if the caller is authenticated and token is valid and not expired.
+```
+
+I'll update the program to pass the authentication token in the Authorization header when calling the limits API, which is the standard way to authenticate API requests.Perfect! I've updated the `callLimitsAPI()` function to include the authentication token. Here's what changed:
+
+## Key Changes:
+
+1. **Authorization Header**: The access token is now sent as a Bearer token in the `Authorization` header:
+   ```go
+   req.Header.Set("Authorization", "Bearer "+accessToken)
+   ```
+
+2. **Proper HTTP Request**: Changed from simple `GET` to creating a full `http.Request` with headers
+
+3. **Error Handling**: Added specific handling for authentication failures:
+   - **401 Unauthorized**: Token is invalid or expired
+   - **403 Forbidden**: Token is valid but lacks permissions
+
+## How the Limits API Should Validate:
+
+Your `http://localhost:8899/limits` API should now:
+
+1. **Extract the token** from the Authorization header
+2. **Validate the token** by:
+   - Checking the signature (if it's a JWT)
+   - Verifying it hasn't expired
+   - Optionally calling Microsoft Graph or Entra ID to validate
+3. **Extract user claims** from the token (user ID, email, roles, etc.)
+4. **Return appropriate status codes**:
+   - `200 OK` - Valid token, request successful
+   - `401 Unauthorized` - Invalid/expired/missing token
+   - `403 Forbidden` - Valid token but insufficient permissions
+
+## Example Token Validation (Server-Side):
+
+```go
+// In your limits API server
+func validateToken(tokenString string) (*Claims, error) {
+    // Remove "Bearer " prefix if present
+    tokenString = strings.TrimPrefix(tokenString, "Bearer ")
+    
+    // Parse and validate JWT
+    token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+        // Verify signing method and return key
+    })
+    
+    // Check expiration, signature, audience, issuer, etc.
+}
+```
+
+The token now travels securely with each request, allowing your API to authenticate and authorize the caller.
+
 ```go
 package main
 
@@ -544,12 +597,17 @@ func (am *AuthManager) callLimitsAPI() error {
 		am.mu.RUnlock()
 		return fmt.Errorf("user info not available")
 	}
+	if am.token == nil {
+		am.mu.RUnlock()
+		return fmt.Errorf("access token not available")
+	}
 	
 	// Use email if available, otherwise use User ID
 	identifier := am.userInfo.Email
 	if identifier == "" {
 		identifier = am.userInfo.ID
 	}
+	accessToken := am.token.AccessToken
 	am.mu.RUnlock()
 
 	// Build URL with query parameter
@@ -564,8 +622,18 @@ func (am *AuthManager) callLimitsAPI() error {
 
 	fmt.Printf("Calling limits API: %s\n", apiURL)
 
+	// Create request with authentication header
+	req, err := http.NewRequest("GET", apiURL, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+
+	// Add Bearer token for authentication
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Content-Type", "application/json")
+
 	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(apiURL)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("API call failed: %w", err)
 	}
@@ -577,6 +645,14 @@ func (am *AuthManager) callLimitsAPI() error {
 	}
 
 	fmt.Printf("Limits API Response (%d): %s\n\n", resp.StatusCode, string(body))
+	
+	// Handle authentication errors
+	if resp.StatusCode == http.StatusUnauthorized {
+		fmt.Println("⚠ Authentication failed - token may be invalid or expired")
+	} else if resp.StatusCode == http.StatusForbidden {
+		fmt.Println("⚠ Access forbidden - insufficient permissions")
+	}
+	
 	return nil
 }
 
