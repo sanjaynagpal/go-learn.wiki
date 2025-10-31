@@ -2,7 +2,9 @@
 
 A Golang program that uses Entra ID for authentication using PKCE. Use callback on http://localhost:2020/auth/callback. Do not use a browser. Use the terminal to ask for the user to login, show User information after successful login. Allow for token to be refreshed. Call another API http://localhost:8899/limits that takes the authenticated User Id or email as GET query parameter. Also, allow for graceful shutdown.
 
-I'll create a comprehensive Go program that handles Entra ID authentication with PKCE flow, token refresh, and API calls.I've created a comprehensive Go program that implements Entra ID authentication with PKCE flow. Here are the key features:
+Comprehensive Go program that handles Entra ID authentication with PKCE flow, token refresh, and API calls.
+
+Here are the key features:
 
 ## Key Features:
 
@@ -248,7 +250,7 @@ Device Code | ✅ Secure, no redirect needed | Headless/limited input
 Call to limits API with the authentication token that can be checked if the caller is authenticated and token is valid and not expired.
 ```
 
-I'll update the program to pass the authentication token in the Authorization header when calling the limits API, which is the standard way to authenticate API requests.Perfect! I've updated the `callLimitsAPI()` function to include the authentication token. Here's what changed:
+Update the program to pass the authentication token in the Authorization header when calling the limits API, which is the standard way to authenticate API requests. 
 
 ## Key Changes:
 
@@ -770,7 +772,7 @@ func openBrowser(url string) error {
 Write an implementation of Limits API. Call Entra ID and Microsoft Graph to validate. The response from the API is a list of limit amount per market as JSON.
 ```
 
-I'll create a complete implementation of the Limits API that validates tokens with Entra ID and Microsoft Graph, then returns market limits.Perfect! I've created a complete Limits API server implementation. Here's what it does:
+Implementation of the Limits API that validates tokens with Entra ID and Microsoft Graph, then returns market limits. 
 
 ## Key Features:
 
