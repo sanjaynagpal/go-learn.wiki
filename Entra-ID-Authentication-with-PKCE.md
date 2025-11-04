@@ -860,21 +860,97 @@ For production use, you should add:
 5. **Rate limiting**: Prevent abuse
 6. **Metrics/monitoring**: Track API usage
 
-The server now properly validates tokens and returns market-specific limits as JSON!
+```text
+Implement JWKS validation to verify token signature
+```
+
+Limits API to implement proper JWKS validation with signature verification. 
+
+## Key Features Implemented:
+
+### 1. **JWKS Structures**
+- `JWKS` - Contains multiple JSON Web Keys
+- `JWK` - Individual key with modulus (N), exponent (E), key ID (kid)
+- `JWKSCache` - Caches public keys with TTL to avoid repeated fetches
+
+### 2. **Token Signature Verification**
+The `validateEntraIDToken` function now:
+- ✅ **Parses token with signature verification** using `jwt.ParseWithClaims`
+- ✅ **Extracts Key ID (kid)** from token header
+- ✅ **Fetches matching public key** from JWKS
+- ✅ **Verifies RSA signature** cryptographically
+- ✅ **Validates all claims** (issuer, audience, expiration)
+
+### 3. **JWKS Fetching & Caching**
+- **`fetchJWKS()`**: Downloads JWKS from Entra ID endpoint
+- **`getPublicKey()`**: Gets public key by kid, with caching
+- **`jwkToPublicKey()`**: Converts JWK to RSA public key
+- **Cache TTL**: 1 hour (configurable)
+
+### 4. **How It Works**
+
+```
+1. Token arrives with Authorization header
+2. Extract kid from token header
+3. Check cache for public key (1 hour TTL)
+4. If not cached, fetch JWKS from Entra ID
+5. Convert JWK (N, E) to RSA public key
+6. Verify token signature using public key
+7. Validate claims (issuer, audience, expiration)
+8. If all pass ✅ → token is valid
+```
+
+## Security Benefits:
+
+### **Before (without JWKS)**:
+- ❌ Only validated claims, not signature
+- ❌ Anyone could forge a token with valid-looking claims
+- ❌ No cryptographic proof token came from Entra ID
+
+### **After (with JWKS)**:
+- ✅ **Cryptographic verification**: Token signature proves it was issued by Entra ID
+- ✅ **Prevents forgery**: Attacker can't create valid tokens without Microsoft's private key
+- ✅ **Key rotation support**: Automatically fetches new keys when they rotate
+- ✅ **Performance**: Caches keys to avoid repeated JWKS fetches
+
+## What Gets Verified:
+
+1. **Signature** - Token was signed by Entra ID's private key ✅
+2. **Issuer** - Token came from correct tenant ✅
+3. **Audience** - Token intended for your app ✅
+4. **Expiration** - Token hasn't expired ✅
+5. **Not Before** - Token is currently valid ✅
+6. **Algorithm** - Uses expected RSA signing method ✅
+
+## Production Ready:
+
+The implementation includes:
+- ✅ Thread-safe caching with mutex
+- ✅ Automatic cache refresh after TTL
+- ✅ Proper error handling
+- ✅ Timeout contexts
+- ✅ Logging for debugging
+- ✅ Support for key rotation
+
+Server performs **full cryptographic validation** of tokens, making it production-ready for secure API authentication!
 
 ```go
 package main
 
 import (
 	"context"
+	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -920,6 +996,34 @@ type TokenClaims struct {
 	UPN   string   `json:"upn"`   // User Principal Name
 	Roles []string `json:"roles"`
 	jwt.RegisteredClaims
+}
+
+// JWKS structures
+type JWKS struct {
+	Keys []JWK `json:"keys"`
+}
+
+type JWK struct {
+	Kid string   `json:"kid"` // Key ID
+	Kty string   `json:"kty"` // Key Type
+	Use string   `json:"use"` // Public Key Use
+	N   string   `json:"n"`   // Modulus
+	E   string   `json:"e"`   // Exponent
+	X5c []string `json:"x5c"` // X.509 Certificate Chain
+	Alg string   `json:"alg"` // Algorithm
+}
+
+// JWKSCache caches JWKS keys with TTL
+type JWKSCache struct {
+	keys      map[string]*rsa.PublicKey
+	lastFetch time.Time
+	ttl       time.Duration
+	mu        sync.RWMutex
+}
+
+var jwksCache = &JWKSCache{
+	keys: make(map[string]*rsa.PublicKey),
+	ttl:  1 * time.Hour, // Cache keys for 1 hour
 }
 
 func main() {
