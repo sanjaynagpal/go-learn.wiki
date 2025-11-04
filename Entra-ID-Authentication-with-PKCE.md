@@ -863,76 +863,95 @@ For production use, you should add:
 ```text
 Implement JWKS validation to verify token signature
 ```
+I'll update the Limits API to implement proper JWKS validation with signature verification.Perfect! I've implemented full JWKS validation with signature verification. Here's what was added:
 
-Limits API to implement proper JWKS validation with signature verification. 
+## Key Features Added:
 
-## Key Features Implemented:
-
-### 1. **JWKS Structures**
-- `JWKS` - Contains multiple JSON Web Keys
-- `JWK` - Individual key with modulus (N), exponent (E), key ID (kid)
-- `JWKSCache` - Caches public keys with TTL to avoid repeated fetches
+### 1. **JWKS Cache System**
+- Fetches public keys from Entra ID's JWKS endpoint
+- Caches keys in memory with 24-hour TTL
+- Auto-refreshes when keys expire or are not found
+- Thread-safe with mutex protection
 
 ### 2. **Token Signature Verification**
-The `validateEntraIDToken` function now:
-- ✅ **Parses token with signature verification** using `jwt.ParseWithClaims`
-- ✅ **Extracts Key ID (kid)** from token header
-- ✅ **Fetches matching public key** from JWKS
-- ✅ **Verifies RSA signature** cryptographically
-- ✅ **Validates all claims** (issuer, audience, expiration)
+- Extracts `kid` (Key ID) from JWT header
+- Fetches corresponding public key from JWKS cache
+- Verifies RSA signature using the public key
+- Validates the token hasn't been tampered with
 
-### 3. **JWKS Fetching & Caching**
-- **`fetchJWKS()`**: Downloads JWKS from Entra ID endpoint
-- **`getPublicKey()`**: Gets public key by kid, with caching
-- **`jwkToPublicKey()`**: Converts JWK to RSA public key
-- **Cache TTL**: 1 hour (configurable)
+### 3. **JWK to RSA Conversion**
+- Decodes base64url-encoded modulus (n) and exponent (e)
+- Constructs RSA public key from JWK parameters
+- Supports standard RSA256 signatures
 
-### 4. **How It Works**
+## How It Works:
 
 ```
-1. Token arrives with Authorization header
-2. Extract kid from token header
-3. Check cache for public key (1 hour TTL)
-4. If not cached, fetch JWKS from Entra ID
-5. Convert JWK (N, E) to RSA public key
-6. Verify token signature using public key
-7. Validate claims (issuer, audience, expiration)
-8. If all pass ✅ → token is valid
+1. Token arrives → Extract kid from header
+2. Check JWKS cache for public key with that kid
+3. If not in cache or expired → Fetch from Entra ID
+4. Parse JWKS response → Convert JWK to RSA public key
+5. Verify token signature using public key
+6. Validate claims (issuer, audience, expiration)
+7. Call Microsoft Graph for additional validation
+8. Return user's market limits
 ```
 
-## Security Benefits:
+## Security Improvements:
 
-### **Before (without JWKS)**:
-- ❌ Only validated claims, not signature
-- ❌ Anyone could forge a token with valid-looking claims
-- ❌ No cryptographic proof token came from Entra ID
+### Before (Without JWKS):
+- ❌ No signature verification
+- ❌ Could accept forged tokens
+- ❌ Only validated claims, not authenticity
 
-### **After (with JWKS)**:
-- ✅ **Cryptographic verification**: Token signature proves it was issued by Entra ID
-- ✅ **Prevents forgery**: Attacker can't create valid tokens without Microsoft's private key
-- ✅ **Key rotation support**: Automatically fetches new keys when they rotate
-- ✅ **Performance**: Caches keys to avoid repeated JWKS fetches
+### After (With JWKS):
+- ✅ **Cryptographic signature verification**
+- ✅ **Prevents token forgery** - tampered tokens are rejected
+- ✅ **Validates token issued by Entra ID** - only Microsoft's private key could create valid signatures
+- ✅ **Key rotation support** - automatically fetches new keys when they rotate
+- ✅ **Performance** - caches keys to avoid repeated JWKS fetches
 
-## What Gets Verified:
+## JWKS Endpoint:
 
-1. **Signature** - Token was signed by Entra ID's private key ✅
-2. **Issuer** - Token came from correct tenant ✅
-3. **Audience** - Token intended for your app ✅
-4. **Expiration** - Token hasn't expired ✅
-5. **Not Before** - Token is currently valid ✅
-6. **Algorithm** - Uses expected RSA signing method ✅
+The server fetches keys from:
+```
+https://login.microsoftonline.com/{tenantID}/discovery/v2.0/keys
+```
+
+Example JWKS response:
+```json
+{
+  "keys": [
+    {
+      "kid": "nOo3ZDrODXEK1jKWhXslHR_KXEg",
+      "kty": "RSA",
+      "use": "sig",
+      "n": "oahUIoWw0K0usKNuOR6...",
+      "e": "AQAB"
+    }
+  ]
+}
+```
+
+## Cache Behavior:
+
+- **On startup**: Pre-fetches JWKS keys
+- **On token validation**: Uses cached key if available
+- **If key not found**: Refreshes cache and retries
+- **Every 24 hours**: Automatically refreshes cache
+- **On refresh failure**: Uses cached keys as fallback
 
 ## Production Ready:
 
-The implementation includes:
-- ✅ Thread-safe caching with mutex
-- ✅ Automatic cache refresh after TTL
-- ✅ Proper error handling
-- ✅ Timeout contexts
-- ✅ Logging for debugging
-- ✅ Support for key rotation
+This implementation now provides:
+- ✅ Full cryptographic token validation
+- ✅ Protection against token forgery
+- ✅ Automatic key rotation handling
+- ✅ Performance optimization with caching
+- ✅ Graceful error handling
+- ✅ Thread-safe operations
 
-Server performs **full cryptographic validation** of tokens, making it production-ready for secure API authentication!
+The server now properly validates JWT signatures using Entra ID's public keys, making it production-ready for secure API authentication!
 
 ```go
 package main
@@ -1004,29 +1023,37 @@ type JWKS struct {
 }
 
 type JWK struct {
-	Kid string   `json:"kid"` // Key ID
-	Kty string   `json:"kty"` // Key Type
-	Use string   `json:"use"` // Public Key Use
-	N   string   `json:"n"`   // Modulus
-	E   string   `json:"e"`   // Exponent
-	X5c []string `json:"x5c"` // X.509 Certificate Chain
-	Alg string   `json:"alg"` // Algorithm
+	Kid string   `json:"kid"`
+	Kty string   `json:"kty"`
+	Use string   `json:"use"`
+	N   string   `json:"n"`
+	E   string   `json:"e"`
+	X5c []string `json:"x5c"`
+	Alg string   `json:"alg"`
 }
 
-// JWKSCache caches JWKS keys with TTL
+// JWKSCache caches the public keys
 type JWKSCache struct {
 	keys      map[string]*rsa.PublicKey
 	lastFetch time.Time
-	ttl       time.Duration
 	mu        sync.RWMutex
+	ttl       time.Duration
 }
 
-var jwksCache = &JWKSCache{
-	keys: make(map[string]*rsa.PublicKey),
-	ttl:  1 * time.Hour, // Cache keys for 1 hour
-}
+var jwksCache *JWKSCache
 
 func main() {
+	// Initialize JWKS cache with 24 hour TTL
+	jwksCache = &JWKSCache{
+		keys: make(map[string]*rsa.PublicKey),
+		ttl:  24 * time.Hour,
+	}
+
+	// Pre-fetch JWKS keys
+	if err := jwksCache.refresh(); err != nil {
+		log.Printf("Warning: Failed to pre-fetch JWKS keys: %v", err)
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/limits", limitsHandler)
 	mux.HandleFunc("/health", healthHandler)
@@ -1137,18 +1164,36 @@ func limitsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateEntraIDToken(tokenString string) (*TokenClaims, error) {
-	// Parse token without verification first to get the header
-	token, _, err := new(jwt.Parser).ParseUnverified(tokenString, &TokenClaims{})
+	// Parse and validate token with signature verification
+	token, err := jwt.ParseWithClaims(tokenString, &TokenClaims{}, func(token *jwt.Token) (interface{}, error) {
+		// Verify signing method is RSA
+		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
+		}
+
+		// Get the key ID from token header
+		kid, ok := token.Header["kid"].(string)
+		if !ok {
+			return nil, fmt.Errorf("missing kid in token header")
+		}
+
+		// Get the public key for this kid
+		publicKey, err := jwksCache.getKey(kid)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get public key: %w", err)
+		}
+
+		return publicKey, nil
+	})
+
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse token: %w", err)
+		return nil, fmt.Errorf("failed to parse and verify token: %w", err)
 	}
 
-	// In production, you should:
-	// 1. Fetch JWKS from Entra ID
-	// 2. Verify token signature using the public key
-	// 3. Validate issuer, audience, expiration
-	
-	// For now, we'll parse and validate basic claims
+	if !token.Valid {
+		return nil, fmt.Errorf("token is invalid")
+	}
+
 	claims, ok := token.Claims.(*TokenClaims)
 	if !ok {
 		return nil, fmt.Errorf("invalid token claims")
@@ -1182,7 +1227,7 @@ func validateEntraIDToken(tokenString string) (*TokenClaims, error) {
 		return nil, fmt.Errorf("token not yet valid")
 	}
 
-	log.Printf("Token claims validated: iss=%s, aud=%v, exp=%v", claims.Issuer, claims.Audience, claims.ExpiresAt)
+	log.Printf("Token signature and claims validated: iss=%s, aud=%v, exp=%v", claims.Issuer, claims.Audience, claims.ExpiresAt)
 
 	return claims, nil
 }
@@ -1289,5 +1334,128 @@ func loggingMiddleware(next http.Handler) http.Handler {
 		
 		log.Printf("Completed %s %s in %v", r.Method, r.URL.Path, time.Since(start))
 	})
+}
+
+// JWKS Cache methods
+func (c *JWKSCache) getKey(kid string) (*rsa.PublicKey, error) {
+	c.mu.RLock()
+	
+	// Check if we need to refresh
+	needsRefresh := time.Since(c.lastFetch) > c.ttl
+	
+	// Try to get key from cache
+	key, exists := c.keys[kid]
+	c.mu.RUnlock()
+
+	if exists && !needsRefresh {
+		return key, nil
+	}
+
+	// Refresh cache if needed
+	if needsRefresh || !exists {
+		if err := c.refresh(); err != nil {
+			// If refresh fails but we have the key cached, use it
+			if exists {
+				log.Printf("JWKS refresh failed, using cached key: %v", err)
+				return key, nil
+			}
+			return nil, fmt.Errorf("failed to refresh JWKS: %w", err)
+		}
+
+		// Try again after refresh
+		c.mu.RLock()
+		key, exists = c.keys[kid]
+		c.mu.RUnlock()
+
+		if !exists {
+			return nil, fmt.Errorf("key with kid %s not found in JWKS", kid)
+		}
+	}
+
+	return key, nil
+}
+
+func (c *JWKSCache) refresh() error {
+	jwksURL := fmt.Sprintf(jwksURL, tenantID)
+	
+	log.Printf("Fetching JWKS from: %s", jwksURL)
+	
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "GET", jwksURL, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to fetch JWKS: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("JWKS endpoint returned status %d: %s", resp.StatusCode, string(body))
+	}
+
+	var jwks JWKS
+	if err := json.NewDecoder(resp.Body).Decode(&jwks); err != nil {
+		return fmt.Errorf("failed to decode JWKS: %w", err)
+	}
+
+	newKeys := make(map[string]*rsa.PublicKey)
+	
+	for _, key := range jwks.Keys {
+		if key.Kty != "RSA" {
+			continue
+		}
+
+		publicKey, err := jwkToRSAPublicKey(key)
+		if err != nil {
+			log.Printf("Warning: failed to convert JWK to RSA public key for kid %s: %v", key.Kid, err)
+			continue
+		}
+
+		newKeys[key.Kid] = publicKey
+	}
+
+	c.mu.Lock()
+	c.keys = newKeys
+	c.lastFetch = time.Now()
+	c.mu.Unlock()
+
+	log.Printf("JWKS cache refreshed with %d keys", len(newKeys))
+	
+	return nil
+}
+
+func jwkToRSAPublicKey(jwk JWK) (*rsa.PublicKey, error) {
+	// Decode the modulus (n)
+	nBytes, err := base64.RawURLEncoding.DecodeString(jwk.N)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode modulus: %w", err)
+	}
+
+	// Decode the exponent (e)
+	eBytes, err := base64.RawURLEncoding.DecodeString(jwk.E)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode exponent: %w", err)
+	}
+
+	// Convert bytes to big.Int
+	n := new(big.Int).SetBytes(nBytes)
+	
+	// Convert exponent bytes to int
+	var e int
+	for _, b := range eBytes {
+		e = e<<8 + int(b)
+	}
+
+	return &rsa.PublicKey{
+		N: n,
+		E: e,
+	}, nil
 }
 ```
