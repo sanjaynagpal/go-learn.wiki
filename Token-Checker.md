@@ -1,4 +1,4 @@
-A Go lang function that will print oauth2 token from Entra ID in a log file.
+A Go function that will print oauth2 token from Entra ID with custom claims to a log file.
 
 ```go
 package main
