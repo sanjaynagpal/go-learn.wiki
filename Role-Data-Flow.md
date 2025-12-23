@@ -1,6 +1,6 @@
 # Role Data Flow
 
-## AG–CA–CD Data Flow Diagram
+## AG–CA/CD to SK Data Flow Diagram
 
 ```mermaid
 flowchart LR
@@ -15,5 +15,5 @@ flowchart LR
     CA -->|Store User Roles| CD
     SK -->|Request Snapshot of All Users| CD
     CD -->|Return Snapshot| SK
-    CD -->|Open Stream Channel<br/>Incremental Role Changes SOUP-based Streaming API| SK
+    CD -->|Open Stream Channel<br/>Incremental Role Changes<br/>SOUP-based Streaming API| SK
 ```
