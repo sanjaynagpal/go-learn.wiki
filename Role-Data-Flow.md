@@ -8,7 +8,7 @@ flowchart LR
     AG["AG<br/>Source of User Roles"]
     CA["CA Application<br/>Daily Sync + Incremental Updates"]
     CD["CD (Core Data)<br/>Stores User + Role Data"]
-    SK["CD Consumer of User data<br/>Request Snapshot + Stream Updates"]
+    SK["SK Consumer of User data<br/>Request Snapshot + Stream Updates"]
 
     %% Data Flows
     AG -->|Initial Full Download<br/>Daily Incremental Changes| CA
