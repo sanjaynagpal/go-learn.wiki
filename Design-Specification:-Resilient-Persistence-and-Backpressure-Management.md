@@ -1,10 +1,10 @@
-Design Specification: Resilient Persistence and Backpressure Management
+# Design Specification: Resilient Persistence and Backpressure Management
 
-Introduction
+## Introduction
 
 This document outlines the architectural strategies for ensuring data integrity and system stability within the data pipeline. It focuses on two critical areas: implementing resilient persistence to safeguard against I/O failures and establishing robust backpressure management for one-to-many streaming scenarios. The design leverages the core components of our Ktor-inspired pipeline—Phases, Interceptors, and the DataEvent context—to create a predictable, sequential, and fault-tolerant execution lifecycle. The purpose of this specification is to provide a clear blueprint for the technical implementation team responsible for building and maintaining the pipeline's core reliability features.
 
-1.0 Core Pipeline Architecture Principles
+## 1.0 Core Pipeline Architecture Principles
 
 To effectively implement resilience and backpressure, it is essential to first understand the pipeline's fundamental architectural principles, as they were deliberately chosen to enforce predictability and safety. These concepts—sequential execution, contextual isolation, and state management—form the foundation upon which all reliability strategies are built. They ensure that every data event is processed in a predictable and safe manner.
 
@@ -15,11 +15,11 @@ To effectively implement resilience and backpressure, it is essential to first u
 
 These core principles provide the control and predictability necessary to implement the specific strategies for handling persistence challenges.
 
-2.0 Resilient Persistence Strategy
+## 2.0 Resilient Persistence Strategy
 
 The pipeline's core function often culminates in a persistence action, such as writing data to a database or storage system. The system must be architected to handle both slow and failing I/O operations without compromising data integrity or system availability. As a matter of design policy, all persistence logic must be encapsulated within a dedicated interceptor at the end of the Process phase. This placement ensures that persistence only occurs after all data enrichment and validation steps are complete.
 
-2.1 Managing Slow Persistence Operations
+## 2.1 Managing Slow Persistence Operations
 
 Because the pipeline's execution is strictly sequential, a slow persistence call directly increases the total processing time for an event, which can impact overall throughput. The architecture mitigates this latency in two key ways.
 
@@ -29,7 +29,7 @@ Second, the Monitoring phase provides a mechanism for observability. It can be c
 
 While this design effectively manages latency, the system must also be prepared to handle outright I/O failures.
 
-2.2 Handling Failed Persistence Operations (I/O Errors)
+## 2.2 Handling Failed Persistence Operations (I/O Errors)
 
 When a persistence operation fails due to an I/O exception, the pipeline's phased structure ensures the error is handled gracefully without data loss. The end-to-end failure workflow is as follows:
 
@@ -49,11 +49,11 @@ The Fallback phase functions as a robust Dead-Letter Queue (DLQ), preventing any
 
 This persistence strategy transitions our focus from handling individual event failures to the distinct challenge of managing high-volume data streams.
 
-3.0 Backpressure Management for One-to-Many Streaming
+## 3.0 Backpressure Management for One-to-Many Streaming
 
 In a one-to-many streaming scenario, such as an integration with a WebSocket, a single connection can produce a high volume of data events. The architecture must include a backpressure management strategy to prevent the data producer (the Acquire phase) from overwhelming the downstream consumers (the Process phase). In this model, the architectural role of the Acquire phase shifts: it becomes a persistent listener that generates a sequence of DataEvent objects from a single, long-lived connection.
 
-3.1 Core Mechanism: Consumer-Paced Suspension
+## 3.1 Core Mechanism: Consumer-Paced Suspension
 
 The pipeline's design provides an inherent and powerful backpressure mechanism without requiring complex external tooling. This mechanism is rooted in the suspending nature of the pipeline's execution flow.
 
@@ -61,13 +61,13 @@ When the Acquire phase interceptor receives a message from the stream and create
 
 This creates a natural, consumer-driven flow control. The producer's speed is automatically throttled to match the consumer's processing capacity. If the Process phase is slow, the Acquire phase simply waits longer before pulling the next message from the stream, preventing buffer overflows and system overload. This intrinsic mechanism is a key architectural advantage, as it obviates the need for complex external solutions like buffered message queues or explicit rate-limiting logic, leading to a simpler and more reliable system.
 
-3.2 Alleviating Pressure via Early Short-Circuiting
+## 3.2 Alleviating Pressure via Early Short-Circuiting
 
 While consumer-paced suspension provides a strong foundation for backpressure, its efficiency can be significantly enhanced by filtering out invalid data as early as possible. The Features phase is designed to act as a validation gateway for this purpose.
 
 Interceptors within the Features phase can inspect incoming data from the stream. If an event is found to be invalid or malformed, the interceptor can call finish(). This action immediately short-circuits the event's lifecycle, bypassing the resource-intensive business logic within the Process phase, such as database writes or external API calls, which consume the most time and I/O. By quickly disposing of invalid events, the pipeline frees itself to handle the next valid event sooner. This allows the Acquire phase to resume more quickly, improving the overall throughput of valid data while reducing the processing load on downstream systems.
 
-4.0 Summary of Key Design Principles
+## 4.0 Summary of Key Design Principles
 
 This specification details an architecture that deliberately prioritizes intrinsic resilience and operational simplicity. The strategies for persistence and backpressure are not add-ons but are deeply integrated into the pipeline's core design, favoring built-in control flows over external dependencies.
 
